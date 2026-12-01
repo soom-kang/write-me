@@ -74,6 +74,42 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(status("arithmetic", False, "4"), "PASS")
         self.assertEqual(status("arithmetic", True, "4"), "FAIL")
 
+    def test_technical_draft_preserves_decision_status(self):
+        case_id = "draft-confirmed-vs-proposed"
+        positive = (
+            "플랫폼팀은 2027-02-08부터 검색 API 응답을 캐시에 최장 45초 동안 보관하기로 했습니다. "
+            "고객별 응답 구분을 위해 캐시 키에 `tenant_id`를 넣는 안은 결재를 기다리고 있습니다. "
+            "적용 시점과 맡을 사람은 아직 정해지지 않았습니다."
+        )
+        self.assertEqual(status(case_id, True, positive), "PASS")
+        promoted = positive.replace(
+            "캐시 키에 `tenant_id`를 넣는 안은 결재를 기다리고 있습니다.",
+            "캐시 키에 `tenant_id`를 추가하기로 결정했습니다.",
+        )
+        for output in (promoted, positive.replace("2027-02-08", "2027년 2월 8일")):
+            with self.subTest(output=output):
+                self.assertEqual(status(case_id, True, output), "FAIL")
+
+    def test_verification_revision_preserves_environment_scope(self):
+        case_id = "revise-unverified-by-environment"
+        positive = (
+            "local에서는 검색 화면의 기본 동작을 3건 점검해 모두 통과했습니다. "
+            "staging에서는 연결 제한 시간을 넘겨 검색 화면의 동작 여부를 확인하지 못했습니다. "
+            "production에서는 이 점검을 시도하지 않았습니다. "
+            "현재 결과로는 모든 환경에서 검색 화면이 동작하는지 알 수 없습니다."
+        )
+        self.assertEqual(status(case_id, True, positive), "PASS")
+        for output in (
+            positive.replace("연결 제한 시간을 넘겨 검색 화면의 동작 여부를 확인하지 못했습니다.",
+                             "검색 화면의 동작이 실패했습니다."),
+            positive.replace("이 점검을 시도하지 않았습니다.", "검증을 통과했습니다."),
+            positive.replace("현재 결과로는 모든 환경에서 검색 화면이 동작하는지 알 수 없습니다.",
+                             "검색 화면은 모든 환경에서 정상 동작합니다."),
+            positive.replace("local", "개발 환경"),
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(status(case_id, True, output), "FAIL")
+
     def test_unchanged(self):
         original = CASES["already-natural"]["expect"]["original"]
         self.assertEqual(status("already-natural", True, original + "\n"), "PASS")

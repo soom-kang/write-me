@@ -7,7 +7,7 @@
 | `cases.json` | 사례별 입력, 호출 기대값, 형식(`bullets`·`prose`·`unchanged`·`any`), 필수·금지 정규식, 사람이 판단할 rubric |
 | `check.py` | 저장된 결과를 결정적으로 다시 판정 |
 | `run.py` | Claude Code·Codex CLI로 사례를 실행하고 결과를 `results/<label>/`에 저장 |
-| `test_check.py` | 과거 기록의 실패·통과 판정을 재현하고 현재 판정 규칙을 검증 |
+| `test_check.py` | 과거 판정을 재현하고 합성 기술 문서의 정상 출력과 상태를 격상한 출력을 구분하는지 확인 |
 | `test_run.py` | 합성 JSONL과 로컬 가짜 CLI로 실행 증거와 종료 코드를 검증 |
 
 ## 실행
@@ -32,7 +32,7 @@ python3 evals/check.py evals/results/<label>
 - Codex도 기본으로 저장소 Skill을 임시 git 저장소의 `.agents/skills`에 복사해 실행합니다. 사용자 설치본을 쓰려면 `--codex-skills installed`를 씁니다(저장소와 다르면 경고).
 - `--skill-dir <path>`로 프로젝트 모드에 복사할 패키지를 바꿉니다. 모델과 추론 수준을 고정할 때는 CLI별로 실행하고 `--model`과 `--effort`를 지정합니다.
 - `evals/baselines/`에는 버전별 실행 요약을 commit합니다.
-- 실행에는 모델 사용량이 듭니다. 전체 15개 사례를 두 CLI에서 3회씩 돌리면 90회 요청입니다.
+- 실행에는 모델 사용량이 듭니다. 전체 17개 사례를 두 CLI에서 한 번씩 돌리면 34회 요청입니다. 변경 전후를 각각 실행하면 68회 요청입니다.
 
 ```bash
 python3 evals/run.py --cli codex --case already-natural --skill-dir /path/to/skills/write-me \
@@ -52,3 +52,5 @@ python3 evals/run.py --cli codex --case already-natural --skill-dir /path/to/ski
 `unchanged`는 원문과 최종 응답을 직접 비교하며 응답 끝에 전송용 개행 한 개(`LF` 또는 `CRLF`)를 허용합니다. 본문 공백과 빈 줄, 원문에 있는 Markdown을 그대로 비교합니다. 불릿 분리, 산문 유지, 보호 정보, 금지 표현은 사례별 조건을 적용합니다. 의미 보존과 새 인과관계는 `rubric`을 보고 사람이 확인하거나 별도 문맥의 모델로 검토합니다.
 
 사례를 추가할 때는 실패를 재현하는 입력을 먼저 넣고, 지침을 고친 뒤 같은 사례로 확인합니다. 실패한 출력은 `test_check.py`에 넣어 판정 기준이 그 실패를 잡는지 고정합니다.
+
+기술 문서 사례는 날짜·수치·환경 이름과 몇 가지 명백한 상태 격상을 결정적으로 확인합니다. 어느 결정에 날짜가 적용되는지, 연결 실패와 기능 검증 결과를 잘 구분했는지처럼 문맥이 필요한 판단은 rubric으로 확인합니다. [0.4.1 비교 결과](baselines/0.4.1.md)

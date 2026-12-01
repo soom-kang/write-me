@@ -208,6 +208,8 @@ if mode == 'flags':
         assert sys.argv[sys.argv.index('-c') + 1] == 'model_reasoning_effort="high"'
         assert Path('.agents/skills/write-me/SKILL.md').is_file()
 answer = '4'
+if mode == 'answer-canary':
+    answer = '# SYNTHETIC_ANSWER_CANARY\\n2027-02-08 45초 tenant_id'
 if mode == 'surrogate':
     answer = '한글 SYNTHETIC_SURROGATE_CANARY\\ud800'
 if mode in ('multi-read', 'compound-read'):
@@ -360,6 +362,16 @@ class RunnerCLITest(unittest.TestCase):
                 self.assertIn(summary, proc.stdout)
                 record = json.loads((self.results / mode / "codex" / "arithmetic-1.json").read_text())
                 self.assertIs(record["invoked"], invoked)
+
+    def test_failed_answer_is_saved_but_not_printed(self):
+        mode = "answer-canary"
+        result = self.runner("--cli", "claude,codex", "--label", mode, mode=mode,
+                             case_id="draft-confirmed-vs-proposed")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("format:prose (본문 1행)", result.stdout)
+        self.assertNotIn("CANARY", result.stdout + result.stderr)
+        record = self.results / mode / "codex" / "draft-confirmed-vs-proposed-1.json"
+        self.assertIn("SYNTHETIC_ANSWER_CANARY", json.loads(record.read_text())["output"])
 
     def test_provider_specific_flags_and_manifest(self):
         alternate = self.directory / "alternate"

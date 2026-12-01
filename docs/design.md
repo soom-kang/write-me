@@ -116,6 +116,7 @@
 
 | 버전 | 기록 | 주요 범위 |
 |---|---|---|
+| `0.4.1` 후보 | [evals/baselines/0.4.1.md](../evals/baselines/0.4.1.md) | 두 CLI의 17개 사례 비교, 기술 문서 회귀 2건, CSV 편집 가이드 예시 검토 |
 | `0.4.0` | [evals/baselines/0.4.0.md](../evals/baselines/0.4.0.md) · [v0.4.0.md](validation/v0.4.0.md) | 원칙 중심 재구성, 0.3.4 baseline([0.3.4.md](../evals/baselines/0.3.4.md))과 같은 90회 비교, 릴리즈 게시·설치 결과 |
 | `0.3.4` | [v0.3.4.md](validation/v0.3.4.md) | 독립 항목별 불릿 보완, 같은 실패 입력 재검증, 릴리즈 게시·설치 결과 |
 | `0.3.3` | [v0.3.3.md](validation/v0.3.3.md) | 사실 사이의 관계 보존, 일반 안내문·새 소재 후속 검증 |
@@ -127,6 +128,8 @@
 | 공통 | [structure-check.md](validation/structure-check.md) | 구조 검사 환경과 검증 한계 |
 
 새 버전의 평가 요약은 `evals/baselines/<version>.md`에 추가하고 이 표에 연결합니다. 설치·게시 확인처럼 평가 세트 밖의 검증은 `docs/validation/v<version>.md`에 기록합니다. 로컬 절대 경로는 placeholder로 기록합니다.
+
+`0.4.1`의 실행 기록은 Skill 진입점의 호출 증거를 담습니다. 개별 참조 문서의 열람 여부는 이 기록으로 확인할 수 없습니다. CSV 예시는 편집 가이드에서 직접 읽어 검토했습니다.
 
 ## 유지보수
 
