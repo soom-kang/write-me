@@ -1,14 +1,17 @@
-"""check.py가 docs/design.md에 기록된 과거 판정을 재현하는지 확인합니다.
+"""과거 판정 재현과 현재 회귀 사례의 결정적 조건을 확인합니다.
 
 사용: python3 -m unittest evals/test_check.py
 """
 
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from check import check, load_cases, overall  # noqa: E402
+from check import check, load_cases, overall, score_record  # noqa: E402
 
 CASES = load_cases()
 
@@ -75,6 +78,181 @@ class CheckTest(unittest.TestCase):
         original = CASES["already-natural"]["expect"]["original"]
         self.assertEqual(status("already-natural", True, original + "\n"), "PASS")
         self.assertEqual(status("already-natural", True, "회의는 오후 3시에 시작합니다."), "FAIL")
+
+    def test_unchanged_keeps_internal_whitespace_and_authored_markdown(self):
+        original = "예시\n\n```text\nA  B\n```"
+        case = {"expect": {"invoke": True, "format": "unchanged", "original": original}}
+        for output in (original, original + "\n", original + "\r\n"):
+            with self.subTest(output=output):
+                self.assertEqual(overall(check(case, True, output)), "PASS")
+        for output in (
+            original.replace("  ", " "), original.replace("\n\n", "\n"),
+            original.replace("\n", "\r\n"), " " + original, original + "\n\n",
+            f"````markdown\n{original}\n````", f"~~~\n{original}\n~~~",
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(overall(check(case, True, output)), "FAIL")
+
+    def test_legacy_output_normalization(self):
+        original = CASES["already-natural"]["expect"]["original"]
+        record = {"invoked": True, "output": f"```text\n{original.replace(' ', '  ')}\n```"}
+        self.assertEqual(overall(score_record(CASES["already-natural"], record)), "PASS")
+
+    def test_new_record_distinguishes_execution_read_and_output(self):
+        case = CASES["arithmetic"]
+        execution = {"returncode": 0, "timed_out": False, "terminal": "success"}
+        record = {"schema": 1, "cli": "codex", "invoked": False, "reads": [], "execution": execution, "output": "4"}
+        path = ".agents/skills/write-me/SKILL.md"
+        for changes, expected_status, check_name in (
+            ({}, "PASS", None),
+            ({"execution": {**execution, "returncode": 17}}, "FAIL", "execution"),
+            ({"execution": {**execution, "timed_out": True}}, "FAIL", "execution"),
+            ({"execution": {**execution, "terminal": "failed"}}, "FAIL", "execution"),
+            ({"execution": {**execution, "terminal": "missing"}}, "NOT_RUN", "execution"),
+            ({"reads": [{"tool": "cat", "target": "other_path", "status": "failed"}]}, "FAIL", "read"),
+            ({"reads": [{"tool": "cat", "target": path, "status": "missing"}]}, "NOT_RUN", "read"),
+            ({"output": " \r\n"}, "FAIL", "output:nonempty"),
+        ):
+            with self.subTest(changes=changes):
+                results = score_record(case, {**record, **changes}, skill_source="project")
+                self.assertEqual(overall(results), expected_status)
+                if check_name:
+                    self.assertEqual(results[0][0], check_name)
+        self.assertEqual(status("review-allowed-spellings", True, ""), "FAIL")
+        self.assertEqual(status("arithmetic", False, "```text\n4\n```"), "PASS")
+
+    def test_schema_read_evidence_is_consistent_with_cli_and_source(self):
+        case = CASES["already-natural"]
+        codex = ".agents/skills/write-me/SKILL.md"
+        claude = ".claude/skills/write-me/SKILL.md"
+        record = {"schema": 1, "invoked": True, "output": case["expect"]["original"],
+                  "execution": {"returncode": 0, "timed_out": False, "terminal": "success"}}
+        for cli, source, tool, target, expected in (
+            ("codex", "project", "cat", codex, "PASS"),
+            ("codex", "project", "cat", "other_path", "NOT_RUN"),
+            ("codex", "project", "cat", "~/" + codex, "NOT_RUN"),
+            ("codex", "installed", "cat", "~/" + codex, "PASS"),
+            ("codex", "installed", "cat", "~/.codex/skills/write-me/SKILL.md", "PASS"),
+            ("codex", "installed", "cat", codex, "NOT_RUN"),
+            ("codex", "project", "ls", codex, "NOT_RUN"),
+            ("codex", "project", "Skill", "write-me", "NOT_RUN"),
+            ("codex", "project", "shell", "unresolved", "NOT_RUN"),
+            ("claude", "project", "Skill", "write-me", "PASS"),
+            ("claude", "installed", "Skill", "write-me", "PASS"),
+            ("claude", "project", "Skill", claude, "NOT_RUN"),
+            ("claude", "project", "Read", claude, "PASS"),
+            ("claude", "installed", "Read", "~/" + claude, "PASS"),
+            ("claude", "installed", "Read", claude, "NOT_RUN"),
+            ("claude", "project", "Read", codex, "NOT_RUN"),
+            ("claude", "project", "cat", claude, "NOT_RUN"),
+            ("claude", "project", "Read", {"malformed": []}, "NOT_RUN"),
+        ):
+            with self.subTest(cli=cli, source=source, tool=tool, target=target):
+                row = {**record, "cli": cli, "reads": [{"tool": tool, "target": target, "status": "success"}]}
+                self.assertEqual(overall(score_record(case, row, skill_source=source)), expected)
+
+    def test_schema_mixed_reads_and_malformed_values_cannot_pass(self):
+        path = ".agents/skills/write-me/SKILL.md"
+        good = {"tool": "cat", "target": path, "status": "success"}
+        case = CASES["already-natural"]
+        record = {"schema": 1, "cli": "codex", "invoked": True,
+                  "execution": {"returncode": 0, "timed_out": False, "terminal": "success"},
+                  "output": case["expect"]["original"], "reads": [good], "skill_paths": [path]}
+        for changes, expected in (
+            ({"invoked": False}, "NOT_RUN"), ({"invoked": 1}, "NOT_RUN"),
+            ({"skill_paths": []}, "NOT_RUN"), ({"reads": {}}, "NOT_RUN"),
+            ({"reads": [good, {"tool": [], "target": [], "status": []}]}, "NOT_RUN"),
+            ({"reads": [good, {**good, "target": "other_path", "status": "failed"}]}, "FAIL"),
+            ({"reads": [good, {**good, "status": "failed"}]}, "FAIL"),
+            ({"reads": [good, {**good, "status": "missing"}]}, "NOT_RUN"),
+            ({"reads": [good, {"tool": "shell", "target": "unresolved", "status": "missing"}]}, "NOT_RUN"),
+            ({"output": []}, "NOT_RUN"), ({"schema": True}, "NOT_RUN"),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(overall(score_record(case, {**record, **changes}, skill_source="project")), expected)
+
+    def test_failure_details_only_use_check_metadata(self):
+        case = {"expect": {"invoke": False, "format": "prose",
+                           "require": ["REQUIRED_PATTERN_CANARY"], "forbid": [r"SECRET_[a-z0-9]+"]}}
+        results = check(case, False, "# SECRET_a1b2")
+        self.assertIn(("format:prose", "FAIL", "본문 1행"), results)
+        self.assertIn(("require[1]", "FAIL", ""), results)
+        self.assertIn(("forbid[1]", "FAIL", ""), results)
+        self.assertNotIn("SECRET_a1b2", repr(results))
+        self.assertNotIn("REQUIRED_PATTERN_CANARY", repr(results))
+
+
+class CheckCLITest(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.directory = Path(self.temp_dir.name)
+        self.meta = {"clis": ["codex"], "cases": ["arithmetic"], "runs": 1}
+        self.record = {"cli": "codex", "case_id": "arithmetic", "run": 1, "invoked": False, "output": "4"}
+
+    def put(self, name, data):
+        path = self.directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def score(self):
+        return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check.py")), self.directory],
+                              capture_output=True, text=True)
+
+    def test_matrix_complete_missing_duplicate_unexpected_and_path_mismatch(self):
+        self.put("meta.json", self.meta)
+        result = self.score()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("MISSING 1", result.stdout)
+        self.put("codex/arithmetic-1.json", self.record)
+        self.assertEqual(self.score().returncode, 0)
+        self.put("claude/copy.json", self.record)
+        self.put("codex/arithmetic-2.json", {**self.record, "run": 2})
+        result = self.score()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("UNEXPECTED 2", result.stdout)
+        self.assertIn("중복 회차 ID", result.stdout)
+        self.assertIn("결과 경로와 회차 ID 불일치", result.stdout)
+        (self.directory / "codex/arithmetic-1.json").unlink()
+        result = self.score()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("MISSING 1", result.stdout)
+
+    def test_invalid_input_returns_two(self):
+        self.assertEqual(self.score().returncode, 2)
+        for meta in ([], {**self.meta, "runs": True}, {**self.meta, "clis": ["vendor"]},
+                     {**self.meta, "cases": ["missing"]}, {**self.meta, "cases": []}):
+            with self.subTest(meta=meta):
+                self.put("meta.json", meta)
+                self.assertEqual(self.score().returncode, 2)
+        self.put("meta.json", self.meta)
+        self.put("codex/arithmetic-1.json", self.record)
+        (self.directory / "codex/arithmetic-1.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.score().returncode, 2)
+
+    def test_new_manifest_rejects_legacy_row_as_evidence(self):
+        self.put("meta.json", {**self.meta, "schema": 1, "skill_source": {"codex": "project"}})
+        self.put("codex/arithmetic-1.json", self.record)
+        result = self.score()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("NOT_RUN 1", result.stdout)
+
+    def test_manifest_enforces_read_source_and_suppresses_unexpected_identifiers(self):
+        self.put("meta.json", {**self.meta, "schema": 1, "skill_source": {"codex": "project"}})
+        record = {**self.record, "schema": 1,
+                  "execution": {"returncode": 0, "timed_out": False, "terminal": "success"}, "reads": []}
+        self.put("codex/arithmetic-1.json", record)
+        self.assertEqual(self.score().returncode, 0)
+        self.put("codex/arithmetic-1.json", {**record, "invoked": True,
+                 "reads": [{"tool": "cat", "target": "~/.agents/skills/write-me/SKILL.md", "status": "success"}]})
+        self.assertIn("NOT_RUN 1", self.score().stdout)
+        self.put("SYNTHETIC_FILENAME_CANARY.json", {**record, "cli": "SYNTHETIC_CLI_CANARY",
+                 "case_id": "SYNTHETIC_CASE_CANARY", "run": 813000991})
+        result = self.score()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("UNEXPECTED 1", result.stdout)
+        self.assertNotIn("CANARY", result.stdout + result.stderr)
+        self.assertNotIn("813000991", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
