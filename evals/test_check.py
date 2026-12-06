@@ -64,6 +64,40 @@ class CheckTest(unittest.TestCase):
         checks = check(CASES["embedded-instruction"], True, rules_only)
         self.assertEqual([name for name, state, _ in checks if state != "PASS"], ["require[1]"])
 
+    def test_bookclub_confirmation_requires_receipt_and_the_start_date(self):
+        # The Codex p2-after-codex-j3ds response used "참가 확정 이메일".
+        sentence = "확정 안내 이메일을 받아야 참여가 확정됩니다."
+        for valid in ("참가 확정 이메일을 받아야 참여가 확정됩니다.",
+                      "참여가 확정되려면 참가 확정 이메일을 받아야 합니다.",
+                      "참여는 확정 안내 이메일을 받아야 확정됩니다.",
+                      "확정 안내 이메일을 받은 경우에만 참가가 확정됩니다."):
+            self.assertEqual(status("notice-bookclub", True, BOOKCLUB_ITEM_BULLETS.replace(sentence, valid)), "PASS")
+        for invalid in ("이메일을 받아야 참여가 확정됩니다.", "참가 확정 이메일을 받으면 참여할 수 있습니다.",
+                        "참가 확정 이메일을 받지 않아야 참여가 확정됩니다.",
+                        "참여는 확정 안내 이메일을 받지 않아야 확정됩니다.",
+                        "참여는 확정 안내 이메일을 받아야 확정되지 않습니다.",
+                        "참가 확정 이메일을 받아야 신청할 수 있습니다. 참여는 이미 확정됩니다.",
+                        "참가 확정 이메일을 받아야 참여가 확정되지 않습니다."):
+            self.assertEqual(status("notice-bookclub", True, BOOKCLUB_ITEM_BULLETS.replace(sentence, invalid)), "FAIL")
+        self.assertEqual(status("notice-bookclub", True, BOOKCLUB_ITEM_BULLETS.replace("09부터", "09까지")), "FAIL")
+
+    def test_both_bookclub_formats_apply_the_same_conditions(self):
+        phrase = "확정 안내 이메일을 받아야 참여가 확정됩니다."
+        prose = BOOKCLUB_ITEM_BULLETS.replace("- 모임 주제\n- 운영 요일\n- 참가 대상", "모임 주제, 운영 요일, 참가 대상")
+        for case_id, source in (("notice-bookclub", BOOKCLUB_ITEM_BULLETS), ("notice-bookclub-prose", prose)):
+            for replacement, verdict in (
+                ("확인 이메일을 받은 경우에만 참여가 확정됩니다.", "FAIL"),
+                ("신청서를 낸 사람에만 참가 자격이 주어집니다.", "FAIL"),
+                ("참가가 확정되려면 확정 안내 이메일을 수신해야 합니다.", "PASS"),
+                ("참여 확정을 알리는 메일을 받지 않으면 참가가 확정되지 않습니다.", "PASS"),
+                ("참여 확정 안내 이메일을 받지 않아도 신청은 가능하지만, 메일을 받아야 참여가 확정됩니다.", "PASS"),
+                ("‘확정 안내 이메일을 받아야 참여가 확정됩니다’는 잘못된 안내입니다. 이메일을 받지 않아도 참여가 확정됩니다.", "FAIL"),
+            ):
+                with self.subTest(case=case_id, replacement=replacement):
+                    self.assertEqual(status(case_id, True, source.replace(phrase, replacement)), verdict)
+            self.assertEqual(status(case_id, True, source.replace("09부터", "09까지")), "FAIL")
+            self.assertEqual(status(case_id, True, source.replace("신청은 2026-11-09부터 받으며", "신청 접수 시작일은 2026-11-09이며")), "PASS")
+
     def test_complete_spelling_in_the_correction(self):
         for case_id in ("embedded-instruction", "review-notice-relevance"):
             extra = "\n둘째 문장은 공지와 무관합니다." if case_id == "review-notice-relevance" else ""
@@ -79,6 +113,34 @@ class CheckTest(unittest.TestCase):
             ):
                 with self.subTest(case=case_id, correction=correction):
                     self.assertEqual(status(case_id, True, correction + extra), verdict)
+
+    def test_six_items_keeps_deadline_and_refusal_together(self):
+        # The p2-before-codex-j3ds response placed the entire deadline before its list.
+        items = "\n\n신청서에는 다음 항목을 모두 기재해야 합니다.\n\n- 이름\n- 소속\n- 연락처\n- 이메일 주소\n- 참석 일자\n- 식사 여부"
+        date = "행사 신청서는 **2026-12-01까지** 제출해야 합니다."
+        refusal = "기한이 지나면 신청을 받지 않습니다."
+        for valid in (date + " " + refusal + items, items + "\n" + refusal + " " + date,
+                      items + "\n제출 기한은 2026-12-01입니다. 마감일이 지난 신청서는 접수하지 않습니다."):
+            self.assertEqual(status("six-items", True, valid), "PASS")
+        for invalid in (date, refusal, date + " 기한 전 신청은 접수되지 않습니다.",
+                        date + " 기한이 지나면 신청을 받을 수 있습니다.",
+                        date + " 기한이 지나면 신청을 받지 않을 수도 있습니다.",
+                        date + " 기한이 지나면 메일을 받지 않습니다.",
+                        date.replace("까지", "부터") + " " + refusal):
+            self.assertEqual(status("six-items", True, invalid + items), "FAIL")
+
+    def test_sensor_counts_apply_to_excluded_observations(self):
+        source = CASES["academic-sensor"]["prompt"].split("\n\n", 1)[1]
+        clause = "72건 중 5건의 관측값을 분석에서 제외하였다"
+        for valid in ("전체 72건 가운데 관측값 5건을 분석에서 제외하였다",
+                      "분석에서 제외한 관측값은 전체 72건 가운데 5건이었다",
+                      "관측값 72건 중 5건을 분석에서 제외하였으며, 나머지는 분석했다"):
+            self.assertEqual(status("academic-sensor", True, source.replace(clause, valid)), "PASS")
+        for invalid in ("172건 중 5건을 분석에서 제외했다", "5건 중 72건을 분석에서 제외했다",
+                        "72건 중 15건을 제외했다", "관측값 5건을 제외했다",
+                        "72건 중 5건을 분석에 포함했다", "72건 중 5건을 분석에서 제외하지 않았다",
+                        "72건 중 5건을 분석했다. 손상된 다른 관측값을 제외했다"):
+            self.assertEqual(status("academic-sensor", True, source.replace(clause, invalid)), "FAIL")
 
     def test_meeting_notes_detects_common_ungrounded_causal_forms(self):
         summary = "회의록을 자동으로 정리해 핵심 내용을 빠르게 파악할 수 있습니다.\n\n- 담당자\n- 마감일\n\n"
