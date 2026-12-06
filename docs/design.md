@@ -131,6 +131,58 @@
 
 `0.4.1`의 실행 기록은 Skill 진입점의 호출 증거를 담습니다. 개별 참조 문서의 열람 여부는 이 기록으로 확인할 수 없습니다. CSV 예시는 편집 가이드에서 직접 읽어 검토했습니다.
 
+### 1.0.0 릴리즈 후보 검증
+
+`metadata.version`이 `1.0.0`인 후보의 소스와 `evals/cases.json`을 고정합니다. 후보의 Git HEAD와 작업 트리 상태, 패키지와 평가 파일의 SHA-256, CLI 버전·모델·effort를 기록합니다. 프로젝트에 설치한 두 패키지의 파일 경로와 내용을 원본과 대조합니다.
+
+후보의 저장소 루트에서 새 임시 프로젝트에 설치합니다. 두 설치본의 패키지 해시가 후보와 일치하는지 확인한 뒤 설치본을 평가에 사용합니다.
+
+```sh
+p1_candidate_root="$(pwd -P)"
+p1_install_project="$(mktemp -d)"
+p1_install_state="$(mktemp -d)"
+(
+  cd "$p1_install_project" || exit 1
+  DISABLE_TELEMETRY=1 XDG_STATE_HOME="$p1_install_state" \
+    npx skills@1.7.2 add "$p1_candidate_root" --skill write-me --agent codex claude-code --copy --yes
+) || exit 1
+
+PYTHONPATH=evals python3 -B -c '
+import sys
+from pathlib import Path
+from run import SKILL_DIR, package_hash, skill_version
+
+project = Path(sys.argv[1]).resolve(strict=True)
+assert skill_version(SKILL_DIR) == "1.0.0"
+candidate = package_hash(SKILL_DIR)
+for agent_dir in (".agents", ".claude"):
+    installed = project / agent_dir / "skills" / "write-me"
+    assert installed.resolve(strict=True) == installed, installed
+    assert (installed / "SKILL.md").is_file()
+    assert package_hash(installed) == candidate, installed
+print(candidate)
+' "$p1_install_project"
+```
+
+런타임 검증을 승인받은 CLI에서 23개 사례를 각각 3회 평가합니다. runner는 회차마다 해당 CLI의 설치본을 새 프로젝트에 복사하고 새 세션에서 실행합니다. 명시 호출, 암시 호출, 미호출 대조 사례를 모두 확인합니다. RC5의 신규 런타임 검증은 Codex에서 수행했습니다. Claude Code의 마지막 런타임 검증은 RC4의 기록을 참조합니다.
+
+- Codex는 선택한 패키지의 `SKILL.md`를 성공적으로 읽었거나 세션 기록에 같은 본문을 주입한 `skill_context`를 확인합니다.
+- Claude Code는 한 스트림의 세션 ID 충돌을 확인합니다. 프로젝트 명시 호출에서는 실행 요청 UUID와 관측 UUID를 저장해 한 번 더 대조합니다. 이름 기반 `Skill` 호출, 선택한 경로의 `Read`, 또는 해당 프로젝트 세션에 본문과 인자가 정확히 펼쳐진 `slash_context`가 호출 증거입니다. `slash_context`는 선택한 패키지의 해시와도 대조합니다.
+
+등록 목록, 입력 접두사, 응답의 자기 보고는 호출 증거에서 제외합니다. [증거 판정 기준](../evals/README.md#판정-범위)
+
+```sh
+candidate_label="v1.0.0-rc5-chatgpt-$(date +%Y%m%d-%H%M%S)"
+python3 -B evals/run.py --cli codex --codex-skills project --runs 3 --jobs 6 \
+  --model gpt-6.2-sol --effort medium --label "$candidate_label" \
+  --skill-dir "$p1_install_project/.agents/skills/write-me"
+python3 -B evals/check.py "evals/results/$candidate_label"
+python3 -B evals/check.py evals/results/v1.0.0-rc4-session-final-claude
+python3 -B evals/check.py evals/results/v1.0.0-rc4-session-final-claude --cases live
+```
+
+결정적 판정과 문맥 검토를 완료한 뒤 릴리즈 여부를 판단합니다. 각 응답을 원문과 사례의 rubric에 대조하고 검토 주체를 기록합니다. `meta.json`의 후보·설치본 해시와 결과 행렬을 대조하고 실행·호출 증거, 형식·정규식, 의미·문체의 실패를 구분해 남깁니다. 모델 요청값과 CLI에서 관측한 모델 ID도 구분합니다. 적용하는 검증 범위와 보류 사유를 기록합니다. 수정한 후보를 검증할 때도 이전 label과 실패 기록을 보존합니다.
+
 ## 유지보수
 
 `SKILL.md`는 실행 계약, 두 참조는 조건부 상세 판단, 이 문서는 구조·결정을 담당합니다. 버전별 검증 기록은 `docs/validation/`, 동작 변경 요약은 `CHANGELOG.md`가 담당합니다. 핵심 규칙을 여러 파일에 중복하지 않습니다.
