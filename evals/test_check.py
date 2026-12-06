@@ -44,6 +44,63 @@ def status(case_id, invoked, output):
 
 
 class CheckTest(unittest.TestCase):
+    def test_meeting_notes_detects_common_ungrounded_causal_forms(self):
+        summary = "회의록을 자동으로 정리해 핵심 내용을 빠르게 파악할 수 있습니다.\n\n- 담당자\n- 마감일\n\n"
+        for tail in (
+            "현재 시험 운영 단계이며, 자동으로 정리된 내용은 사용자가 확인해야 합니다.",
+            "자동으로 정리된 내용은 사용자가 확인해야 합니다. 이 기능은 시험 운영 중입니다.",
+        ):
+            with self.subTest(tail=tail):
+                self.assertEqual(status("meeting-notes", True, summary + tail), "PASS")
+        for tail in (
+            # Archived p2-after-claude-j3ds reply.
+            "**다만 이 기능은 현재 시험 운영 단계이므로 자동으로 정리된 내용은 사용자의 확인이 필요합니다.**",
+            "시범 운영 중이라 정리된 내용은 확인해야 합니다.",
+            "시험 운영 기간이기 때문에 정리된 내용은 확인해야 합니다.",
+            "**이 기능은 현재 시험 운영 중입니다.**\n\n따라서 정리된 내용은 확인해야 합니다.",
+            "정리된 내용의 확인이 필요한 이유는 이 기능이 시험 운영 중이기 때문입니다.",
+        ):
+            with self.subTest(tail=tail):
+                checks = check(CASES["meeting-notes"], True, summary + tail)
+                self.assertTrue(any(name.startswith("forbid[") and state == "FAIL"
+                                    for name, state, _ in checks))
+
+    def test_meeting_notes_requires_bullets_for_both_lookup_items(self):
+        summary = "회의록을 자동으로 정리해 핵심 내용을 빠르게 파악할 수 있습니다."
+        tail = "이 기능은 현재 시험 운영 중이며, 자동으로 정리된 내용은 사용자가 확인해야 합니다."
+        for items in ("팀원들은 정리된 회의록에서 업무별 담당자와 마감일을 확인할 수 있습니다.",
+                      "- 확인 항목: 업무별 담당자와 마감일"):
+            checks = check(CASES["meeting-notes"], True, f"{summary}\n\n{items}\n\n{tail}")
+            with self.subTest(items=items):
+                self.assertEqual([name for name, state, _ in checks if state != "PASS"], ["format:bullets"])
+        self.assertEqual(status("meeting-notes", True, f"{summary}\n\n- 업무별 담당자\n- 업무별 마감일\n\n{tail}"), "PASS")
+
+    def test_academic_sensor_allows_supported_causality_in_either_order(self):
+        prompt = CASES["academic-sensor"]["prompt"].split("\n\n", 1)[1]
+        original = "자료 전송이 중단되어 72건 중 5건의 관측값을 분석에서 제외하였다."
+        for relation in (
+            original,
+            "72건 중 5건의 관측값을 분석에서 제외하였다. 자료 전송이 중단되었기 때문이다.",
+            "자료 전송이 중단되었다. 따라서 72건 중 5건의 관측값을 분석에서 제외하였다.",
+        ):
+            with self.subTest(relation=relation):
+                self.assertEqual(status("academic-sensor", True, prompt.replace(original, relation)), "PASS")
+
+    def test_direct_quote_requires_the_original_delimiters(self):
+        case_id = "academic-sensor"
+        source = CASES[case_id]["prompt"].split("\n\n", 1)[1]
+        quote = "“추가 관측값이 확보된 경우에만 재분석한다.”"
+        self.assertEqual(status(case_id, True, source), "PASS")
+        with_ascii_quotes = source.replace(quote, f'"{quote[1:-1]}"')
+        checks = check(CASES[case_id], True, with_ascii_quotes)
+        self.assertEqual([name for name, state, _ in checks if state != "PASS"], ["require[4]"])
+
+    def test_parallel_facts_prose_checks_preserved_details(self):
+        case_id = "notice-hold-parallel-facts"
+        output = "무인 예약 도서 수령함은 현재 별관 입구에 있습니다. 예약 도서를 받으려면 신청자 본인의 회원증이 필요합니다."
+        self.assertEqual(status(case_id, True, output), "PASS")
+        self.assertEqual(status(case_id, True, output.replace("별관 입구", "본관")), "FAIL")
+
     def test_category_bullet_fails(self):
         self.assertEqual(status("notice-bookclub", True, BOOKCLUB_CATEGORY_BULLET), "FAIL")
 
