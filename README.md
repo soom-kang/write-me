@@ -50,19 +50,19 @@ $write-me 아래 기술 안내문을 자연스럽게 다듬어 주세요.
 
 ### npx
 
-Node.js `22.20.0` 이상과 Git이 필요합니다. 설치 명령은 검증한 `skills` CLI `1.7.2`와 Write Me 태그 `v0.4.1`에 고정합니다. [skills CLI 안내](https://github.com/vercel-labs/skills#install-a-skill)
+Node.js `22.20.0` 이상과 Git이 필요합니다. 설치 명령은 검증한 `skills` CLI `1.7.2`와 Write Me 태그 `v1.0.0`에 고정합니다. [skills CLI 안내](https://github.com/vercel-labs/skills#install-a-skill)
 
 설치하려는 프로젝트 디렉터리에서 실행합니다.
 
 ```sh
-npx skills@1.7.2 add https://github.com/soom-kang/write-me/tree/v0.4.1 \
+npx skills@1.7.2 add https://github.com/soom-kang/write-me/tree/v1.0.0 \
   --skill write-me --agent codex claude-code --copy
 ```
 
 Codex는 `.agents/skills/write-me`, Claude Code는 `.claude/skills/write-me`에 설치됩니다. 모든 프로젝트에서 사용하려면 사용자 경로에 설치합니다.
 
 ```sh
-npx skills@1.7.2 add https://github.com/soom-kang/write-me/tree/v0.4.1 \
+npx skills@1.7.2 add https://github.com/soom-kang/write-me/tree/v1.0.0 \
   --global --skill write-me --agent codex claude-code --copy
 ```
 

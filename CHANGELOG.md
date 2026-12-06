@@ -2,7 +2,22 @@
 
 이 프로젝트의 주요 동작 변경을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 Skill의 `metadata.version`과 같습니다. 각 버전의 검증 근거는 [docs/validation/](docs/design.md#검증-기록)에 있습니다.
 
-## [0.4.1] (릴리즈 후보)
+## [1.0.0] - 2026-12-06
+
+### Changed
+
+- 이미 자연스러운 원문의 유지 기준, 인과관계의 범위, 직접 인용에 쓰인 따옴표의 보존을 명시했습니다.
+- 맞춤법 오류는 틀린 표기와 바른 표기를 함께 제시합니다. 맞춤법과 내용 적합성을 함께 검토할 때도 문체 제안은 요청 범위에 문체가 포함된 경우에만 제공합니다.
+- 회의록 윤문의 명시·암시 호출, 두 문장의 의미 보존, 맞춤법 검토 범위를 포함해 평가를 23개 사례로 구성했습니다.
+
+### Fixed
+
+- 두 CLI의 호출 증거와 결과 행렬을 대조합니다. Codex 본문 주입과 Claude Code 슬래시 명령 확장을 확인하고, 실행이 불완전한 회차는 통과시키지 않습니다.
+- 평가 실행에 사용한 사례의 원본과 해시를 보존합니다. 다른 판정 기준으로 재검사할 때는 적용한 기준을 기록합니다.
+
+[후보 평가](evals/baselines/1.0.0.md) · [설치 검증](docs/validation/v1.0.0.md)
+
+## [0.4.1] - 2026-12-02
 
 ### Added
 
@@ -94,4 +109,6 @@
 
 [검증 기록](docs/validation/v0.1.0.md)
 
+[1.0.0]: https://github.com/soom-kang/write-me/releases/tag/v1.0.0
+[0.4.1]: https://github.com/soom-kang/write-me/releases/tag/v0.4.1
 [0.3.4]: https://github.com/soom-kang/write-me/releases/tag/v0.3.4

@@ -2,7 +2,7 @@
 
 `write-me`는 한국어 작성·윤문·검토를 하나의 편집 절차로 수행하는 Agent Skill입니다. 의미와 작성자의 문체를 보존하면서 자연스러운 표현, 정확한 문법, 일관된 표기와 읽기 편의를 개선합니다.
 
-이 문서는 `0.4.0`의 실행 계약과 Codex·Claude Code 지원 구조를 설명합니다. 기준일은 `2026-11-01`입니다. 버전별 검증 기록은 [docs/validation/](#검증-기록)에, 버전별 동작 변경 요약은 [CHANGELOG.md](../CHANGELOG.md)에 둡니다.
+이 문서는 `1.0.0`의 실행 계약과 Codex·Claude Code 지원 구조를 설명합니다. 버전별 검증은 [검증 기록](#검증-기록), 동작 변경은 [CHANGELOG.md](../CHANGELOG.md)에 정리합니다.
 
 ## 호출 판단
 
@@ -83,7 +83,7 @@
 
 ## 배포와 릴리즈
 
-공개 소스는 [soom-kang/write-me](https://github.com/soom-kang/write-me), 최신 배포 버전은 `v0.4.0`입니다. Skill의 `metadata.version`은 `0.4.0`이며 README 설치 명령도 이 태그에 고정합니다. Git 태그에는 `v` 접두사를 붙입니다. 릴리즈는 해당 태그의 소스를 사용하고, 게시한 태그를 다른 commit으로 이동하지 않습니다.
+README 설치 명령은 `metadata.version`이 `1.0.0`인 패키지를 `v1.0.0` 태그로 설치합니다. Git 태그에는 `v` 접두사를 붙이며, 게시한 태그는 같은 commit을 가리키도록 유지합니다. [GitHub 릴리즈](https://github.com/soom-kang/write-me/releases/tag/v1.0.0)
 
 설치는 공식 `skills` CLI `1.7.2`의 `npx skills add`를 사용합니다. Node.js `22.20.0` 이상과 Git이 필요하며, 별도 npm 패키지나 실행 프로그램은 만들지 않습니다. 설치 명령은 README에 기록합니다. [skills CLI 안내](https://github.com/vercel-labs/skills#install-a-skill)
 
@@ -116,7 +116,8 @@
 
 | 버전 | 기록 | 주요 범위 |
 |---|---|---|
-| `0.4.1` 후보 | [evals/baselines/0.4.1.md](../evals/baselines/0.4.1.md) | 두 CLI의 17개 사례 비교, 기술 문서 회귀 2건, CSV 편집 가이드 예시 검토 |
+| `1.0.0` | [후보 평가](../evals/baselines/1.0.0.md) · [설치 검증](validation/v1.0.0.md) | 두 CLI의 프로젝트 설치와 23개 사례의 실행·응답 점검 |
+| `0.4.1` | [evals/baselines/0.4.1.md](../evals/baselines/0.4.1.md) | 게시 전 두 CLI의 17개 사례 비교, 기술 문서 회귀 2건, CSV 편집 가이드 예시 검토 |
 | `0.4.0` | [evals/baselines/0.4.0.md](../evals/baselines/0.4.0.md) · [v0.4.0.md](validation/v0.4.0.md) | 원칙 중심 재구성, 0.3.4 baseline([0.3.4.md](../evals/baselines/0.3.4.md))과 같은 90회 비교, 릴리즈 게시·설치 결과 |
 | `0.3.4` | [v0.3.4.md](validation/v0.3.4.md) | 독립 항목별 불릿 보완, 같은 실패 입력 재검증, 릴리즈 게시·설치 결과 |
 | `0.3.3` | [v0.3.3.md](validation/v0.3.3.md) | 사실 사이의 관계 보존, 일반 안내문·새 소재 후속 검증 |
