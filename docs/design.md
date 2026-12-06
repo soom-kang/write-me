@@ -8,7 +8,7 @@
 
 한국어 글을 자연스럽고 간결하게 다듬거나 맞춤법·문체를 검토할 때 사용합니다. 제공된 자료로 새 글을 작성하는 요청도 대상입니다. Skill 이름이 없는 짧은 편집 요청도 포함합니다. `완성문만`은 출력 범위이고, 산문 유지·학술 문체는 편집 형식의 조건입니다. 어느 쪽도 호출 제외 조건으로 보지 않습니다. 한국어로 된 일반 사실 질문·계산·코드 작업 자체와 영어 글 전체의 편집은 제외합니다.
 
-두 CLI는 Skill의 이름과 description으로 적용 여부를 판단하고, 선택한 뒤 본문 지침을 읽습니다. 따라서 자동 선택 누락은 본문의 편집 규칙만 강화해서 해결할 수 없습니다. `0.3.2`에서는 description 앞부분에 실제 요청 표현을 배치하고, 본문에 호출 범위와 예외를 명시했습니다. Codex의 `allow_implicit_invocation: true`는 유지하며 플랫폼 전용 강제 호출 설정이나 hook은 추가하지 않았습니다. [Codex 공식 안내](https://learn.chatgpt.com/docs/build-skills), [Claude Code 공식 안내](https://code.claude.com/docs/en/skills)
+두 CLI는 Skill의 이름과 description으로 적용 여부를 판단하고, 선택한 뒤 본문 지침을 불러옵니다. 따라서 자동 선택 누락은 본문의 편집 규칙만 강화해서 해결할 수 없습니다. `0.3.2`에서는 description 앞부분에 실제 요청 표현을 배치하고, 본문에 호출 범위와 예외를 명시했습니다. Codex의 `allow_implicit_invocation: true`는 유지하며 플랫폼 전용 강제 호출 설정이나 hook은 추가하지 않았습니다. [Codex 공식 안내](https://learn.chatgpt.com/docs/build-skills), [Claude Code 공식 안내](https://code.claude.com/docs/en/skills)
 
 ## 실행 계약
 

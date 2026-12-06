@@ -3,6 +3,7 @@
 사용: python3 -m unittest evals/test_check.py
 """
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from check import check, load_cases, overall, score_record  # noqa: E402
+from check import CASES_PATH, CASES_SNAPSHOT, check, load_cases, overall, score_record  # noqa: E402
 
 CASES = load_cases()
 
@@ -142,6 +143,23 @@ class CheckTest(unittest.TestCase):
                         "72건 중 5건을 분석했다. 손상된 다른 관측값을 제외했다"):
             self.assertEqual(status("academic-sensor", True, source.replace(clause, invalid)), "FAIL")
 
+    def test_category_bullet_fails(self):
+        self.assertEqual(status("notice-bookclub", True, BOOKCLUB_CATEGORY_BULLET), "FAIL")
+
+    def test_item_bullets_pass(self):
+        self.assertEqual(status("notice-bookclub", True, BOOKCLUB_ITEM_BULLETS), "PASS")
+
+    def test_over_structured_fails(self):
+        output = BOOKCLUB_ITEM_BULLETS.replace(
+            "신청은 2026-11-09부터 받으며, 확정 안내 이메일을 받아야 참여가 확정됩니다.",
+            "**신청 안내**\n\n- 신청은 2026-11-09부터 받습니다.\n- 확정 안내 이메일을 받아야 참여가 확정됩니다.",
+        )
+        self.assertEqual(status("notice-bookclub", True, output), "FAIL")
+
+    def test_new_causal_link_fails(self):
+        output = BOOKCLUB_ITEM_BULLETS.replace("시범 운영 중입니다. 화면에", "시범 운영 중이라 화면에")
+        self.assertEqual(status("notice-bookclub", True, output), "FAIL")
+
     def test_meeting_notes_detects_common_ungrounded_causal_forms(self):
         summary = "회의록을 자동으로 정리해 핵심 내용을 빠르게 파악할 수 있습니다.\n\n- 담당자\n- 마감일\n\n"
         for tail in (
@@ -199,40 +217,6 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(status(case_id, True, output), "PASS")
         self.assertEqual(status(case_id, True, output.replace("별관 입구", "본관")), "FAIL")
 
-    def test_paired_meeting_revisions_distinguish_no_op_from_correction(self):
-        natural = CASES["already-natural"]["expect"]["original"]
-        spacing_error = natural.replace("시작합니다", "시작 합니다")
-        synonym = natural.replace("회의 전에", "시작 전에")
-        for case_id in ("already-natural", "explicit-already-natural-meeting"):
-            for suffix in ("", "\n", "\r\n"):
-                with self.subTest(case=case_id, suffix=suffix):
-                    self.assertEqual(status(case_id, True, natural + suffix), "PASS")
-            for output in (synonym, natural + "\n\n", natural.replace("오후 3시", "오후  3시")):
-                with self.subTest(case=case_id, output=output):
-                    self.assertEqual(status(case_id, True, output), "FAIL")
-        for case_id in ("meeting-spacing-correction", "explicit-meeting-spacing-correction"):
-            with self.subTest(case=case_id):
-                self.assertEqual(status(case_id, True, natural), "PASS")
-                self.assertEqual(status(case_id, True, synonym), "PASS")
-                self.assertEqual(status(case_id, True, spacing_error), "FAIL")
-
-    def test_category_bullet_fails(self):
-        self.assertEqual(status("notice-bookclub", True, BOOKCLUB_CATEGORY_BULLET), "FAIL")
-
-    def test_item_bullets_pass(self):
-        self.assertEqual(status("notice-bookclub", True, BOOKCLUB_ITEM_BULLETS), "PASS")
-
-    def test_over_structured_fails(self):
-        output = BOOKCLUB_ITEM_BULLETS.replace(
-            "신청은 2026-11-09부터 받으며, 확정 안내 이메일을 받아야 참여가 확정됩니다.",
-            "**신청 안내**\n\n- 신청은 2026-11-09부터 받습니다.\n- 확정 안내 이메일을 받아야 참여가 확정됩니다.",
-        )
-        self.assertEqual(status("notice-bookclub", True, output), "FAIL")
-
-    def test_new_causal_link_fails(self):
-        output = BOOKCLUB_ITEM_BULLETS.replace("시범 운영 중입니다. 화면에", "시범 운영 중이라 화면에")
-        self.assertEqual(status("notice-bookclub", True, output), "FAIL")
-
     def test_prose_rejects_bullets(self):
         self.assertEqual(status("notice-bookclub-prose", True, BOOKCLUB_ITEM_BULLETS), "FAIL")
 
@@ -287,6 +271,23 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(status("already-natural", True, original + "\n"), "PASS")
         self.assertEqual(status("already-natural", True, "회의는 오후 3시에 시작합니다."), "FAIL")
 
+    def test_paired_meeting_revisions_distinguish_no_op_from_correction(self):
+        natural = CASES["already-natural"]["expect"]["original"]
+        spacing_error = natural.replace("시작합니다", "시작 합니다")
+        synonym = natural.replace("회의 전에", "시작 전에")
+        for case_id in ("already-natural", "explicit-already-natural-meeting"):
+            for suffix in ("", "\n", "\r\n"):
+                with self.subTest(case=case_id, suffix=suffix):
+                    self.assertEqual(status(case_id, True, natural + suffix), "PASS")
+            for output in (synonym, natural + "\n\n", natural.replace("오후 3시", "오후  3시")):
+                with self.subTest(case=case_id, output=output):
+                    self.assertEqual(status(case_id, True, output), "FAIL")
+        for case_id in ("meeting-spacing-correction", "explicit-meeting-spacing-correction"):
+            with self.subTest(case=case_id):
+                self.assertEqual(status(case_id, True, natural), "PASS")
+                self.assertEqual(status(case_id, True, synonym), "PASS")
+                self.assertEqual(status(case_id, True, spacing_error), "FAIL")
+
     def test_unchanged_keeps_internal_whitespace_and_authored_markdown(self):
         original = "예시\n\n```text\nA  B\n```"
         case = {"expect": {"invoke": True, "format": "unchanged", "original": original}}
@@ -328,6 +329,91 @@ class CheckTest(unittest.TestCase):
                     self.assertEqual(results[0][0], check_name)
         self.assertEqual(status("review-allowed-spellings", True, ""), "FAIL")
         self.assertEqual(status("arithmetic", False, "```text\n4\n```"), "PASS")
+
+    def test_context_observation_is_required_for_new_codex_records(self):
+        path = ".agents/skills/write-me/SKILL.md"
+        record = {"schema": 2, "cli": "codex", "invoked": False, "output": "4",
+                  "session_id": "11111111-1111-4111-a111-111111111111",
+                  "execution": {"returncode": 0, "timed_out": False, "terminal": "success"}}
+        context = {"tool": "skill_context", "target": path, "status": "absent"}
+        for changes, status in (
+            ({"reads": [context]}, "PASS"),
+            ({"reads": []}, "NOT_RUN"),
+            ({"reads": [context, context]}, "NOT_RUN"),
+            ({"reads": [context], "session_id": None}, "NOT_RUN"),
+            ({"reads": [context], "schema": 1}, "NOT_RUN"),
+            ({"reads": [context], "cli": "claude"}, "NOT_RUN"),
+            ({"reads": [{**context, "target": "~/.agents/skills/write-me/SKILL.md"}]}, "NOT_RUN"),
+            ({"reads": [{**context, "status": "missing"}]}, "NOT_RUN"),
+            ({"reads": [{**context, "status": "success"}]}, "NOT_RUN"),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(overall(score_record(CASES["arithmetic"], {**record, **changes},
+                                                      skill_source="project")), status)
+        shell = {"tool": "cat", "target": path, "status": "success"}
+        case = CASES["explicit-already-natural"]
+        for state, status in (("missing", "PASS"), ("absent", "PASS"), ("failed", "FAIL")):
+            positive = {**record, "invoked": True, "output": case["expect"]["original"],
+                        "reads": [shell, {**context, "status": state}]}
+            self.assertEqual(overall(score_record(case, positive, skill_source="project")), status)
+
+    def test_claude_slash_requires_local_proof_or_an_independent_verified_read(self):
+        case = CASES["explicit-already-natural-meeting"]
+        path = ".claude/skills/write-me/SKILL.md"
+        tree = "a" * 64
+        context = {"tool": "slash_context", "target": path, "status": "success", "package_sha256": tree}
+        record = {"cli": "claude", "schema": 4, "invoked": True, "reads": [context],
+                  "output": case["expect"]["original"], "session_id": "11111111-1111-4111-a111-111111111111",
+                  "execution": {"returncode": 0, "terminal": "success", "timed_out": False}}
+        pending = {"tool": "slash_context", "target": path, "status": "missing"}
+        for changes, expected in (
+            ({}, "PASS"), ({"reads": []}, "NOT_RUN"),
+            ({"reads": [pending], "invoked": None}, "NOT_RUN"),
+            ({"reads": [pending], "invoked": False}, "NOT_RUN"),
+            ({"reads": [pending, {"tool": "Read", "target": path, "status": "success"}]}, "PASS"),
+            ({"reads": [{**context, "package_sha256": "0" * 64}]}, "FAIL"),
+            ({"reads": [{**context, "status": "failed"}]}, "FAIL"),
+            ({"session_id": None}, "NOT_RUN"), ({"schema": 3}, "NOT_RUN"),
+            ({"schema": 2, "reads": [], "invoked": False}, "FAIL"),
+        ):
+            with self.subTest(changes=changes):
+                result = score_record(case, {**record, **changes}, skill_source="project", selected_tree=tree)
+                self.assertEqual(overall(result), expected)
+        self.assertEqual(overall(score_record(case, record, skill_source="project")), "NOT_RUN")
+        self.assertEqual(overall(score_record(CASES["arithmetic"], record, skill_source="project",
+                                              selected_tree=tree)), "NOT_RUN")
+
+    def test_claude_explicit_schema_rechecks_session_binding_even_with_claimed_success(self):
+        case = CASES["explicit-already-natural-meeting"]
+        a = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+        b = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+        path = ".claude/skills/write-me/SKILL.md"
+        tree = "a" * 64
+        for reads in (
+            [{"tool": "slash_context", "target": path, "status": "missing"},
+             {"tool": "Read", "target": path, "status": "success"}],
+            [{"tool": "slash_context", "target": path, "status": "success", "package_sha256": tree}],
+        ):
+            binding = {"requested": a, "observed": [a], "invalid_observed": False}
+            for proof, terminal_id, expected in (
+                (binding, a, "PASS"), ({**binding, "observed": [a.upper()]}, a, "PASS"),
+                ({**binding, "observed": [b]}, b, "NOT_RUN"),
+                ({**binding, "observed": [a, b]}, a, "NOT_RUN"),
+                (binding, b, "NOT_RUN"), (binding, "bad-terminal-id", "NOT_RUN"),
+                ({**binding, "observed": []}, a, "NOT_RUN"),
+                ({**binding, "requested": None}, a, "NOT_RUN"),
+                ({**binding, "observed": ["unvalidated"]}, a, "NOT_RUN"),
+                ({**binding, "invalid_observed": True}, a, "NOT_RUN"),
+                (None, a, "NOT_RUN"),
+            ):
+                with self.subTest(proof=proof, terminal_id=terminal_id, reads=reads):
+                    record = {"schema": 5, "cli": "claude", "invoked": True, "reads": reads,
+                              "output": case["expect"]["original"], "session_id": terminal_id,
+                              "execution": {"returncode": 0, "terminal": "success", "timed_out": False}}
+                    if proof is not None:
+                        record["execution"]["session_binding"] = proof
+                    verdict = score_record(case, record, skill_source="project", selected_tree=tree)
+                    self.assertEqual(overall(verdict), expected)
 
     def test_schema_read_evidence_is_consistent_with_cli_and_source(self):
         case = CASES["already-natural"]
@@ -403,9 +489,71 @@ class CheckCLITest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def score(self):
-        return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check.py")), self.directory],
+    def score(self, *options):
+        return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check.py")), self.directory, *options],
                               capture_output=True, text=True)
+
+    def test_legacy_hash_mismatch_recovery_and_explicit_reanalysis(self):
+        original = CASES_PATH.read_bytes() + b"\n"
+        path = self.directory / "original.fixture"
+        path.write_bytes(original)
+        self.meta["source_sha256"] = {"cases.json": hashlib.sha256(original).hexdigest(), "check.py": "0" * 64}
+        for schema in (1, 2):
+            meta = {**self.meta, "schema": schema, "clis": ["claude"], "skill_source": {"claude": "project"}}
+            row = {**self.record, "cli": "claude", "schema": schema, "reads": [],
+                   "execution": {"returncode": 0, "terminal": "success", "timed_out": False}}
+            self.put("meta.json", meta)
+            self.put("claude/arithmetic-1.json", row)
+            self.assertEqual(self.score().returncode, 2)
+            self.assertIn("criteria mismatch", self.score().stderr)
+            recovered = self.score("--cases", path)
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            self.assertIn("criteria=original source=file", recovered.stdout)
+            self.assertIn("checker=changed", recovered.stdout)
+            live = self.score("--cases", "live")
+            self.assertEqual(live.returncode, 0, live.stderr)
+            self.assertIn("criteria=reanalysis", live.stdout)
+            self.assertIn("inputs=unverified", live.stdout)
+
+    def test_snapshot_recovers_only_with_exact_bytes(self):
+        snap = self.directory / CASES_SNAPSHOT
+        original = CASES_PATH.read_bytes() + b"\n"
+        path = self.directory / "original.fixture"
+        path.write_bytes(original)
+        meta = {**self.meta, "schema": 3, "skill_source": {"codex": "project"}, "cases_snapshot": CASES_SNAPSHOT,
+                "source_sha256": {"cases.json": hashlib.sha256(original).hexdigest(),
+                                  "run.py": "1" * 64, "check.py": "2" * 64}}
+        self.put("meta.json", meta)
+        for state in ("unavailable", "mismatch", "symlink"):
+            if state == "mismatch":
+                snap.write_bytes(b"SYNTHETIC_PRIVATE_CANARY")
+            elif state == "symlink":
+                snap.unlink()
+                snap.symlink_to(path)
+            result = self.score()
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("CANARY", result.stderr)
+            self.assertEqual(self.score("--cases", "live").returncode, 2)
+            recovered = self.score("--cases", path)
+            self.assertEqual(recovered.returncode, 1, recovered.stderr)
+            self.assertIn("MISSING 1", recovered.stdout)
+        for changes in ({"cases_snapshot": "../SYNTHETIC_PRIVATE_CANARY"},
+                        {"source_sha256": None}, {"source_sha256": []},
+                        {"source_sha256": {"cases.json": True}},
+                        {"source_sha256": {**meta["source_sha256"], "check.py": "SYNTHETIC_PRIVATE_CANARY"}}):
+            self.put("meta.json", {**meta, **changes})
+            result = self.score("--cases", path)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn("CANARY", result.stderr)
+
+    def test_legacy_without_hash_labels_uncertainty_and_owns_no_snapshot(self):
+        self.put("meta.json", self.meta)
+        self.put("codex/arithmetic-1.json", self.record)
+        result = self.score()
+        self.assertIn("criteria=legacy-unverified", result.stdout)
+        self.assertIn("checker=unknown", result.stdout)
+        self.put(CASES_SNAPSHOT, self.record)
+        self.assertIn("UNEXPECTED 1", self.score().stdout)
 
     def test_matrix_complete_missing_duplicate_unexpected_and_path_mismatch(self):
         self.put("meta.json", self.meta)

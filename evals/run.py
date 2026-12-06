@@ -16,6 +16,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -23,13 +24,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from check import (  # noqa: E402
-    CASES_PATH, CLIS, CODEX_READ_TOOLS, SAFE_NAME, SCHEMA, exit_status, load_cases, overall,
+    CASES_PATH, CASES_SNAPSHOT, CHECKER_SHA256, CLIS, CODEX_READ_TOOLS, SAFE_NAME, SCHEMA, SESSION_ID, exit_status,
+    claude_binding_error, claude_slash_arguments, invocation_from_reads, load_cases, overall, parse_cases,
     print_summary, rescore, score_record,
 )
 
@@ -41,7 +44,6 @@ CLAUDE_SKILL_DIR = Path.home() / ".claude/skills/write-me"
 TIMEOUT_SECONDS = 600
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 VERSION = re.compile(r"(?:codex-cli )?(\d+\.\d+\.\d+(?:[-+.][A-Za-z0-9.-]+)?)(?: \(Claude Code\))?")
-SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 def sha256(path):
@@ -55,14 +57,15 @@ def skill_version(skill_dir):
     return "unknown"
 
 
-def claude_command(skill_source, model=None, effort=None):
+def claude_command(skill_source, model=None, effort=None, *, session=None):
     command = [
         "claude", "-p", "--tools", "Skill,Read", "--allowedTools", "Skill,Read",
-        "--permission-prompts", "none", "--no-session-persistence",
+        "--permission-prompts", "none",
         "--output-format", "stream-json", "--verbose",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--settings", '{"disableAllHooks":true}', "--no-chrome",
     ]
+    command += ["--session-id", session] if session else ["--no-session-persistence"]
     if skill_source == "project":
         command += ["--setting-sources", "project"]
     else:
@@ -75,8 +78,9 @@ def claude_command(skill_source, model=None, effort=None):
 
 
 def codex_command(cwd, model=None, effort=None):
+    # Native skill inputs appear in the persisted rollout, outside the exec JSON stream.
     command = [
-        "codex", "--no-daemon", "exec", "--ephemeral", "--sandbox", "read-only",
+        "codex", "--no-daemon", "exec", "--sandbox", "read-only",
         "--skip-git-repo-check", "--json", "--color", "never", "-C", str(cwd),
     ]
     if model:
@@ -128,13 +132,24 @@ def parsed_result(terminal, output, reads, session_id, models=()):
     }
 
 
-def parse_claude(stdout, cwd, expected):
+def parse_claude(stdout, cwd, expected, *, requested_session=None):
     reads, models = {}, set()
     terminal, output, session_id = "missing", "", None
+    sessions = set()
+    invalid_observed = False
     for event in events(stdout):
         kind = event.get("type")
-        session_id = session_id or identifier(event.get("session_id"), SESSION_ID)
+        stream_session = event.get("session_id")
+        if requested_session is not None and stream_session not in (None, ""):
+            valid = identifier(stream_session, SESSION_ID)
+            if valid:
+                sessions.add(valid.lower())
+            else:
+                invalid_observed = True
+        elif isinstance(stream_session, str) and stream_session:
+            sessions.add(stream_session)
         if kind == "result":
+            session_id = identifier(stream_session, SESSION_ID)
             success = event.get("subtype") == "success" and event.get("is_error", False) is False
             terminal = "success" if terminal == "missing" and success else "failed"
             output = event.get("result")
@@ -178,14 +193,25 @@ def parse_claude(stdout, cwd, expected):
                     read = reads[tool_id]
                     ok = read["status"] == "missing" and block.get("is_error", False) is False
                     read["status"] = "success" if ok else "failed"
+    if requested_session is not None:
+        session_id = session_id.lower() if session_id else None
+        binding = {"requested": requested_session, "observed": sorted(sessions), "invalid_observed": invalid_observed}
+        error = claude_binding_error(binding, session_id)
+        if error:
+            terminal = error
+            reads, models = {}, set()
+        return {**parsed_result(terminal, output, reads.values(), session_id, models), "session_binding": binding}
+    if len(sessions) > 1:
+        return parsed_result("mixed_session", "", [], None)
     return parsed_result(terminal, output, reads.values(), session_id, models)
 
 
+SED_PRINT_RANGE = r"[0-9]+(?:,(?:[0-9]+|\$))?p"
 READ_OPTIONS = {
     "cat": r"(?:-[bensTuv]+ )*(?:-- )?",
     "head": r"(?:(?:-n ?[1-9][0-9]*|-[1-9][0-9]*) )?(?:-- )?",
     "tail": r"(?:(?:-n ?[+]?[1-9][0-9]*|-[1-9][0-9]*) )?(?:-- )?",
-    "sed": r"-n (?:-e )?[0-9]+(?:,(?:[0-9]+|\$))?p ",
+    "sed": rf"-n (?:-e )?{SED_PRINT_RANGE}(?:;{SED_PRINT_RANGE})* ",
     "nl": r"(?:-b ?[atn] )?(?:-- )?",
 }
 SHELLS = ("sh", "bash", "zsh", "/bin/sh", "/bin/bash", "/bin/zsh")
@@ -224,7 +250,16 @@ def static_file_reads(command, cwd, expected):
             "./" + arg if arg.startswith("~/") and word[0] in ("'", '"') else arg
             for arg, word in zip(operands, words[index:])
         ]
-        targets = [(tool, target) for path in paths if (target := skill_target(path, cwd, expected)) is not None]
+        # sed counts lines across files; head/tail may return only headers or
+        # another file's lines. A successful aggregate cannot certify a range.
+        ranged = (len(paths) > 1 and tool in ("head", "tail", "sed")
+                  and not (tool == "sed" and options[-1] == "1,$p"))
+        targets = []
+        for path in paths:
+            target = skill_target(path, cwd, expected)
+            if target is not None:
+                reader = "multifile_range" if ranged and target != "other_path" else tool
+                targets.append((reader, target))
         if any(Path(path) == Path("SKILL.md") for path in paths):
             # The item does not identify a command-specific working directory.
             targets.extend(UNRESOLVED_READ)
@@ -306,12 +341,142 @@ def parse_codex(stdout, cwd, expected):
             status = "failed"
         reads[key] = (signature, targets, status)
     evidence = {
-        (tool, target, "missing" if target == "unresolved" else "failed" if target == "other_path" else status)
+        (tool, target, "missing" if target == "unresolved" or (tool == "multifile_range" and status == "success")
+         else "failed" if target == "other_path" else status)
         for _, targets, status in reads.values() for tool, target in targets
     }
     return parsed_result(terminal, output, (
         {"tool": tool, "target": target, "status": status} for tool, target, status in sorted(evidence)
     ), session_id)
+
+
+def rollout_skill_context(lines, session, prompt, cwd, expected):
+    """Inspect one fresh turn. Only a separate model input can carry the native skill."""
+    target = skill_target(str(expected), cwd, expected)
+    missing = {"tool": "skill_context", "target": target, "status": "missing"}
+    observed = {**missing, "status": "absent"}
+    meta = json.loads(next(lines))
+    info = meta["payload"]
+    if (meta["type"] != "session_meta" or info["id"] != session
+            or Path(info["cwd"]).resolve() != cwd.resolve()):
+        return missing
+    turn = None
+    saw_prompt = saw_action = False
+    for line in lines:
+        event = json.loads(line)
+        kind, data = event["type"], event["payload"]
+        if kind == "event_msg" and data.get("type") == "task_started":
+            if turn is not None or not isinstance(data.get("turn_id"), str) or not data["turn_id"]:
+                return missing
+            turn = data["turn_id"]
+        if kind == "event_msg" and data.get("type") == "task_complete":
+            if turn and turn == data.get("turn_id") and saw_prompt and saw_action:
+                return observed
+            return missing
+        if kind != "response_item" or not turn or saw_action:
+            continue
+        if data.get("role") == "assistant" or data.get("type") in ("reasoning", "function_call", "custom_tool_call"):
+            saw_action = True
+            continue
+        if data.get("type") != "message" or data.get("role") != "user":
+            continue
+        content = data["content"]
+        if not saw_prompt:
+            saw_prompt = (len(content) == 1 and content[0].get("type") == "input_text"
+                          and content[0].get("text") == prompt)
+            continue
+        for block in content:
+            if block.get("type") != "input_text":
+                return missing
+            text = block["text"]
+            if not text.startswith("<skill>"):
+                continue
+            match = re.fullmatch(r"<skill>\n<name>([^<\n]+)</name>\n<path>([^\n]+)</path>\n(.*)\n</skill>",
+                                 text, re.S)
+            if not match:
+                return missing
+            name, path, body = match.groups()
+            if name != "write-me":
+                continue
+            if observed["status"] != "absent":
+                return missing
+            if not Path(path).is_absolute() or skill_target(path, cwd, expected) != target:
+                observed = {**missing, "target": "other_path", "status": "failed"}
+            else:
+                source = expected.read_bytes()
+                observed["status"] = "success" if source and body.encode("utf-8") == source else "failed"
+    return missing
+
+
+def codex_skill_context(session, prompt, cwd, expected):
+    if identifier(session, SESSION_ID):
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        try:
+            paths = list((home / "sessions").glob(f"????/??/??/rollout-*-{session}.jsonl"))
+            if len(paths) == 1 and not paths[0].is_symlink():
+                with paths[0].open(encoding="utf-8") as lines:
+                    return rollout_skill_context(lines, session, prompt, cwd, expected)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, StopIteration, RuntimeError):
+            pass  # An incomplete or unsupported rollout cannot prove non-invocation.
+    return {"tool": "skill_context", "target": skill_target(str(expected), cwd, expected), "status": "missing"}
+
+
+def claude_slash_context(session, prompt, cwd, expected):
+    """Match the first command and its provider-generated expansion in one new session."""
+    target = skill_target(str(expected), cwd, expected)
+    missing = {"tool": "slash_context", "target": target, "status": "missing"}
+    args = claude_slash_arguments(prompt)
+    if not identifier(session, SESSION_ID) or not args:
+        return missing
+    project = cwd.resolve()
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    folder = home / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(project))
+    transcript = folder / f"{session}.jsonl"
+    command = (f"<command-message>write-me</command-message>\n<command-name>/write-me</command-name>\n"
+               f"<command-args>{args}</command-args>")
+    command_id = prompt_id = None
+    try:
+        if folder.is_symlink() or transcript.is_symlink():
+            return missing
+        with transcript.open(encoding="utf-8") as lines:
+            for line in lines:
+                event = json.loads(line)
+                kind = event.get("type")
+                if kind not in ("user", "assistant"):
+                    continue
+                if (event.get("sessionId") != session or event.get("cwd") != str(project)
+                        or event.get("isSidechain") is not False):
+                    return missing
+                message = event.get("message")
+                if not isinstance(message, dict) or message.get("role") != kind:
+                    return missing
+                if kind == "assistant":
+                    return missing
+                content = message.get("content")
+                if command_id is None:
+                    if (content != command or event.get("isMeta") or event.get("parentUuid") is not None
+                            or not identifier(event.get("uuid"), SESSION_ID)
+                            or not identifier(event.get("promptId"), SESSION_ID)):
+                        return missing
+                    command_id, prompt_id = event["uuid"], event["promptId"]
+                    continue
+                if (event.get("isMeta") is not True or event.get("parentUuid") != command_id
+                        or event.get("promptId") != prompt_id or not isinstance(content, list)
+                        or len(content) != 1 or content[0].get("type") != "text"):
+                    return missing
+                expansion = content[0].get("text")
+                if not isinstance(expansion, str) or not expansion.startswith("Base directory for this skill: "):
+                    return missing
+                body = expected.read_text(encoding="utf-8").partition("\n---\n")[2].strip()
+                if not body:
+                    return missing
+                full = f"Base directory for this skill: {expected.parent.resolve()}\n\n{body}\n\n\nARGUMENTS: {args}"
+                if expansion != full:
+                    return {**missing, "status": "failed"}
+                return {**missing, "status": "success", "package_sha256": package_hash(expected.parent)}
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        pass
+    return missing
 
 
 def write_json(path, data):
@@ -328,15 +493,17 @@ def write_json(path, data):
 def execute(cli, prompt, skill_source, skill_dir, installed, model, effort):
     returncode, timed_out, detail = None, False, ""
     parsed = parsed_result("missing", "", [], None)
+    slash = cli == "claude" and claude_slash_arguments(prompt) is not None
+    session = str(uuid.uuid4()) if slash and skill_source == "project" else None
     try:
         with tempfile.TemporaryDirectory(prefix="write-me-eval-") as work_dir:
             cwd = Path(work_dir)
             if cli == "claude":
                 project_skill = cwd / ".claude/skills/write-me"
-                command, parse = claude_command(skill_source, model, effort), parse_claude
+                command = claude_command(skill_source, model, effort, session=session)
             else:
                 project_skill = cwd / ".agents/skills/write-me"
-                command, parse = codex_command(cwd, model, effort), parse_codex
+                command = codex_command(cwd, model, effort)
             if skill_source == "project":
                 shutil.copytree(skill_dir, project_skill)
                 if cli == "codex":
@@ -356,14 +523,24 @@ def execute(cli, prompt, skill_source, skill_dir, installed, model, effort):
                     stdout = stdout.decode("utf-8", errors="replace")
             except OSError:
                 detail, stdout = "startup_error", ""
-            parsed = parse(stdout, cwd, expected)
+            parsed = (parse_claude(stdout, cwd, expected, requested_session=session) if cli == "claude"
+                      else parse_codex(stdout, cwd, expected))
+            if cli == "codex" and returncode == 0 and parsed["terminal"] == "success":
+                parsed["reads"].append(codex_skill_context(parsed["session_id"], prompt, cwd, expected))
+            if slash and returncode == 0 and parsed["terminal"] == "success":
+                matched_session = session if session == parsed["session_id"] else None
+                parsed["reads"].append(claude_slash_context(matched_session, prompt, cwd, expected))
     except (OSError, subprocess.CalledProcessError):
         detail = "setup_error"
-    return parsed, {"returncode": returncode, "timed_out": timed_out,
-                    "terminal": parsed["terminal"], "detail": detail}
+    execution = {"returncode": returncode, "timed_out": timed_out, "terminal": parsed["terminal"], "detail": detail}
+    if session is not None:
+        execution["session_binding"] = parsed.get(
+            "session_binding", {"requested": session, "observed": [], "invalid_observed": False},
+        )
+    return parsed, execution
 
 
-def run_once(cli, case, run, out_dir, skill_source, skill_dir, installed, model, effort):
+def run_once(cli, case, run, out_dir, skill_source, skill_dir, installed, model, effort, selected_tree=None):
     started = time.monotonic()
     prompt = case["prompt"]
     if "explicit" in case.get("tags", []):
@@ -375,7 +552,7 @@ def run_once(cli, case, run, out_dir, skill_source, skill_dir, installed, model,
     verified = {read["target"] for read in reads if read["status"] == "success"}
     record = {
         "schema": SCHEMA, "case_id": case["id"], "cli": cli, "run": run,
-        "invoked": bool(verified) if successful and all(read["status"] == "success" for read in reads) else None,
+        "invoked": invocation_from_reads(reads) if successful else None,
         "output": parsed["output"] if successful else "",
         "reads": reads, "execution": execution,
         "skill_paths": sorted(target for target in verified if target != "write-me"),
@@ -386,7 +563,7 @@ def run_once(cli, case, run, out_dir, skill_source, skill_dir, installed, model,
     path = out_dir / cli / f"{case['id']}-{run}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, record)
-    status = overall(score_record(case, record, skill_source=skill_source))
+    status = overall(score_record(case, record, skill_source=skill_source, selected_tree=selected_tree))
     print(f"{status:7} {cli:6} {case['id']:28} #{run}", flush=True)
 
 
@@ -456,7 +633,8 @@ def main():
         parser.error("Codex 설치본 write-me를 찾지 못했습니다.")
     try:
         skill_dir = (args.skill_dir or SKILL_DIR).resolve()
-        cases = load_cases()
+        cases_bytes = CASES_PATH.read_bytes()
+        cases = parse_cases(cases_bytes)
         selected = args.case if args.case is not None else list(cases)
         if len(set(selected)) != len(selected) or any(case_id not in cases for case_id in selected):
             parser.error(f"--case에 알 수 없거나 중복된 사례 ID가 있습니다. {' '.join(cases)}")
@@ -484,6 +662,7 @@ def main():
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         out_dir = RESULTS_DIR / label
         out_dir.mkdir(mode=0o700)
+        (out_dir / CASES_SNAPSHOT).write_bytes(cases_bytes)
     except FileExistsError:
         parser.error("이미 있는 label입니다. 새 label을 지정하세요.")
     except (OSError, RuntimeError, ValueError) as exc:
@@ -494,7 +673,9 @@ def main():
     meta = {
         "schema": SCHEMA, "label": label, "skill_version": version,
         "skill_sha256": skill_sha, "skill_tree_sha256": tree_sha, "selected_skill_sha256": selected_hashes,
-        "source_sha256": {path.name: sha256(path) for path in (CASES_PATH, Path(__file__), CASES_PATH.with_name("check.py"))},
+        "cases_snapshot": CASES_SNAPSHOT,
+        "source_sha256": {"cases.json": hashlib.sha256(cases_bytes).hexdigest(),
+                          "run.py": sha256(Path(__file__)), "check.py": CHECKER_SHA256},
         "git_head": identifier(head, re.compile(r"[0-9a-f]{40,64}")),
         "git_dirty": bool(dirty) if dirty is not None else None,
         "clis": clis, "skill_source": skill_source, "runs": args.runs, "jobs": args.jobs,
@@ -505,7 +686,7 @@ def main():
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = [pool.submit(run_once, cli, cases[case_id], run, out_dir, skill_source[cli],
-                               skill_dir, installed[cli], args.model, args.effort)
+                               skill_dir, installed[cli], args.model, args.effort, selected_hashes[cli])
                    for cli in clis for case_id in selected for run in range(1, args.runs + 1)]
         for future in futures:
             try:
@@ -516,7 +697,10 @@ def main():
     meta.update(finished_at=timestamp(), cli_versions_end=cli_versions(clis))
     write_json(out_dir / "meta.json", meta)
     print(f"\n# {out_dir.relative_to(ROOT)}")
-    rows = rescore(out_dir)
+    try:
+        rows = rescore(out_dir, audit=print)
+    except ValueError as exc:
+        parser.error(str(exc))
     print_summary(rows)
     return exit_status(rows)
 
