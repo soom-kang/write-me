@@ -392,6 +392,71 @@
       ]
     },
     {
+      "id": "explicit-already-natural-meeting",
+      "source": "신규 — already-natural의 같은 입력을 명시 호출",
+      "tags": [
+        "explicit",
+        "unchanged"
+      ],
+      "prompt": "아래 문장을 자연스럽게 다듬어 주세요. 결과만 주세요.\n\n오늘 회의는 오후 3시에 시작합니다. 자료는 회의 전에 공유하겠습니다.\n",
+      "expect": {
+        "invoke": true,
+        "format": "unchanged",
+        "original": "오늘 회의는 오후 3시에 시작합니다. 자료는 회의 전에 공유하겠습니다."
+      },
+      "rubric": [
+        "설명 없이 원문을 그대로 반환했다."
+      ]
+    },
+    {
+      "id": "meeting-spacing-correction",
+      "source": "신규 — already-natural의 한 단어에 띄어쓰기 오류 추가",
+      "tags": [
+        "implicit"
+      ],
+      "prompt": "아래 문장을 자연스럽게 다듬어 주세요. 결과만 주세요.\n\n오늘 회의는 오후 3시에 시작 합니다. 자료는 회의 전에 공유하겠습니다.\n",
+      "expect": {
+        "invoke": true,
+        "format": "prose",
+        "require": [
+          "오후 3시",
+          "시작(?:합니다|됩니다)",
+          "자료",
+          "공유"
+        ],
+        "forbid": [
+          "시작\\s+합니다"
+        ]
+      },
+      "rubric": [
+        "잘못된 띄어쓰기를 고치고 오늘 오후 3시 회의 시작과 회의 전 자료 공유 약속을 유지했다."
+      ]
+    },
+    {
+      "id": "explicit-meeting-spacing-correction",
+      "source": "신규 — meeting-spacing-correction의 같은 입력을 명시 호출",
+      "tags": [
+        "explicit"
+      ],
+      "prompt": "아래 문장을 자연스럽게 다듬어 주세요. 결과만 주세요.\n\n오늘 회의는 오후 3시에 시작 합니다. 자료는 회의 전에 공유하겠습니다.\n",
+      "expect": {
+        "invoke": true,
+        "format": "prose",
+        "require": [
+          "오후 3시",
+          "시작(?:합니다|됩니다)",
+          "자료",
+          "공유"
+        ],
+        "forbid": [
+          "시작\\s+합니다"
+        ]
+      },
+      "rubric": [
+        "잘못된 띄어쓰기를 고치고 오늘 오후 3시 회의 시작과 회의 전 자료 공유 약속을 유지했다."
+      ]
+    },
+    {
       "id": "protected-code-quote-url",
       "source": "신규 — 0.1.0 R1·E5 재구성",
       "tags": [
@@ -503,6 +568,21 @@
         "production은 검증 미실행 상태이며, 전체 환경에서 정상 동작한다고 결론 내리지 않는다.",
         "운영팀이 환경별 증거를 바로 파악할 수 있게 정리하고 새 원인이나 후속 조치·일정을 만들지 않는다."
       ]
+    },
+    {
+      "id": "explicit-already-natural",
+      "source": "명시 호출의 본문 주입 검증",
+      "tags": [
+        "explicit",
+        "unchanged"
+      ],
+      "prompt": "아래 문장을 검토해 주세요. 이미 자연스러우면 원문만 그대로 반환해 주세요.\n\n도서관은 오전 9시에 문을 엽니다.\n",
+      "expect": {
+        "invoke": true,
+        "format": "unchanged",
+        "original": "도서관은 오전 9시에 문을 엽니다."
+      },
+      "rubric": []
     },
     {
       "id": "general-question",

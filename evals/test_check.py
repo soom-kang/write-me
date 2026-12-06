@@ -101,6 +101,23 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(status(case_id, True, output), "PASS")
         self.assertEqual(status(case_id, True, output.replace("별관 입구", "본관")), "FAIL")
 
+    def test_paired_meeting_revisions_distinguish_no_op_from_correction(self):
+        natural = CASES["already-natural"]["expect"]["original"]
+        spacing_error = natural.replace("시작합니다", "시작 합니다")
+        synonym = natural.replace("회의 전에", "시작 전에")
+        for case_id in ("already-natural", "explicit-already-natural-meeting"):
+            for suffix in ("", "\n", "\r\n"):
+                with self.subTest(case=case_id, suffix=suffix):
+                    self.assertEqual(status(case_id, True, natural + suffix), "PASS")
+            for output in (synonym, natural + "\n\n", natural.replace("오후 3시", "오후  3시")):
+                with self.subTest(case=case_id, output=output):
+                    self.assertEqual(status(case_id, True, output), "FAIL")
+        for case_id in ("meeting-spacing-correction", "explicit-meeting-spacing-correction"):
+            with self.subTest(case=case_id):
+                self.assertEqual(status(case_id, True, natural), "PASS")
+                self.assertEqual(status(case_id, True, synonym), "PASS")
+                self.assertEqual(status(case_id, True, spacing_error), "FAIL")
+
     def test_category_bullet_fails(self):
         self.assertEqual(status("notice-bookclub", True, BOOKCLUB_CATEGORY_BULLET), "FAIL")
 

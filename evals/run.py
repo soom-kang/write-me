@@ -365,7 +365,10 @@ def execute(cli, prompt, skill_source, skill_dir, installed, model, effort):
 
 def run_once(cli, case, run, out_dir, skill_source, skill_dir, installed, model, effort):
     started = time.monotonic()
-    parsed, execution = execute(cli, case["prompt"], skill_source, skill_dir, installed, model, effort)
+    prompt = case["prompt"]
+    if "explicit" in case.get("tags", []):
+        prompt = ("$write-me " if cli == "codex" else "/write-me ") + prompt
+    parsed, execution = execute(cli, prompt, skill_source, skill_dir, installed, model, effort)
     successful = (execution["returncode"] == 0 and execution["terminal"] == "success"
                   and not execution["timed_out"] and not execution["detail"])
     reads = parsed["reads"]
